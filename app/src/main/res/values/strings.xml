@@ -1,0 +1,140 @@
+<resources>
+    <string name="app_name">NetShield Gaming</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Painel</string>
+    <string name="nav_games">Apps/Jogos</string>
+    <string name="nav_scripts">Scripts</string>
+    <string name="nav_logs">Console</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_subtitle">AUTOEXECUÇÃO DE SCRIPTS EM 1º PLANO</string>
+    <string name="status_script_active">SCRIPT ATIVADO</string>
+    <string name="status_automation_armed">MONITORANDO 1º PLANO</string>
+    <string name="status_idle">DESATIVADO</string>
+    <string name="section_automation_controls">Controle de Autoexecução</string>
+    <string name="auto_activate_title">Autoexecução ao Abrir (1º Plano)</string>
+    <string name="auto_activate_desc">Executa o script de ativação quando um app/jogo selecionado está aberto em 1º plano</string>
+    <string name="auto_deactivate_title">Autodesativação ao Minimizar</string>
+    <string name="auto_deactivate_desc">Executa o script de reversão automaticamente ao minimizar ou sair do app/jogo</string>
+    <string name="start_on_boot_title">Iniciar com o Android</string>
+    <string name="start_on_boot_desc">Retoma o monitoramento automaticamente ao reiniciar o aparelho se o Escudo estiver ligado</string>
+    <string name="btn_run_activate">Executar Ativar</string>
+    <string name="btn_run_deactivate">Executar Reversão</string>
+    <string name="dialog_stop_active_title">Firewall ainda está ativo</string>
+    <string name="dialog_stop_active_message">Se você parar o serviço sem reverter, o firewall por UID pode continuar bloqueando a internet de outros apps. O que deseja fazer?</string>
+    <string name="btn_stop_and_revert">Parar e executar reversão</string>
+    <string name="btn_stop_only">Só parar o serviço</string>
+    <string name="section_selected_scripts">Scripts Selecionados</string>
+    <string name="label_activate_file">Script de Ativação</string>
+    <string name="label_deactivate_file">Script de Desativação / Reversão</string>
+    <string name="script_source_internal">Usando script interno salvo</string>
+    <string name="btn_choose_file">Selecionar .sh</string>
+    <string name="btn_use_internal">Usar interno</string>
+    <string name="section_requirements">Permissões e Acesso Real</string>
+    <string name="perm_shell_title">Acesso Shell / Root (su)</string>
+    <string name="perm_shell_desc_ok">Root detectado (uid=0) — pronto para executar seus scripts</string>
+    <string name="perm_shell_desc_missing">Necessário para comandos root do script. Toque para testar ou conceder</string>
+    <string name="perm_usage_title">Acesso de Uso (Apps em 1º Plano)</string>
+    <string name="perm_usage_desc">Detecta quando o jogo/app selecionado abre ou é minimizado</string>
+    <string name="perm_storage_title">Armazenamento (Seletor Legado)</string>
+    <string name="perm_storage_desc">Permite navegar nas pastas do aparelho para escolher seus arquivos .sh sem SAF</string>
+    <string name="perm_notif_title">Notificações de Status</string>
+    <string name="perm_notif_desc">Mantém o serviço monitorando apps em 1º plano sem encerrar</string>
+    <string name="perm_battery_title">Otimização de Bateria (Sem Restrição)</string>
+    <string name="perm_battery_desc_ok">Livre de otimização — o sistema não encerrará o monitoramento em segundo plano</string>
+    <string name="perm_battery_desc_missing">Recomendado: retire o app da otimização de bateria para não fechar automaticamente</string>
+    <string name="banner_battery_title">Evite que o Android feche o app</string>
+    <string name="banner_battery_desc">Retire o NetShield Gaming da otimização de bateria para manter a autoexecução sempre ativa em segundo plano.</string>
+    <string name="btn_disable_battery_opt">Retirar da Otimização</string>
+    <string name="status_granted">Autorizado</string>
+    <string name="status_pending">Configurar</string>
+    <string name="status_test">Testar</string>
+    <string name="section_last_audit">Última Saída Real do Shell</string>
+    <string name="audit_empty">Nenhuma execução ainda. Abra um app/jogo selecionado ou toque em Executar Ativar.</string>
+    <string name="metric_exit_code">Exit Code</string>
+    <string name="metric_selected_games">Apps/Jogos</string>
+    <string name="metric_active_game">Em 1º Plano</string>
+    <string name="metric_none">Nenhum</string>
+    <string name="section_quick_games">Apps &amp; Jogos na Automação</string>
+    <string name="empty_games_tip">Selecione os jogos ou aplicativos na aba Apps/Jogos para executar seus scripts automaticamente.</string>
+    <string name="btn_configure_games">Selecionar Apps/Jogos</string>
+
+    <!-- Games / Apps Screen -->
+    <string name="games_title">Apps &amp; Jogos</string>
+    <string name="games_search_hint">Buscar app, jogo, pacote ou UID...</string>
+    <string name="filter_all">Instalados</string>
+    <string name="filter_games">Jogos</string>
+    <string name="filter_selected">Ativos</string>
+    <string name="filter_system_apps">Sistema</string>
+    <string name="btn_add_package">Pacote manual</string>
+    <string name="btn_refresh_apps">Atualizar lista de apps</string>
+    <string name="badge_game">JOGO</string>
+    <string name="badge_preset">PRESET</string>
+    <string name="dialog_add_pkg_title">Adicionar Pacote Manualmente</string>
+    <string name="dialog_add_pkg_desc">Adicione o ID do pacote de qualquer jogo ou app para incluí-lo na autoexecução.</string>
+    <string name="dialog_pkg_name_label">Nome do App/Jogo</string>
+    <string name="dialog_pkg_id_label">ID do Pacote (ex: com.tencent.ig)</string>
+    <string name="btn_cancel">Cancelar</string>
+    <string name="btn_save">Salvar</string>
+    <string name="btn_presets">Presets COD &amp; PUBG</string>
+    <string name="companion_allow_label">Liberar UID extra no Firewall (VPN, GG Mouse, Discord)</string>
+
+    <!-- Scripts & Legacy Browser Screen -->
+    <string name="scripts_title">Scripts (.sh)</string>
+    <string name="scripts_subtitle">Selecione os arquivos .sh de ativação e reversão usando o explorador legado de pastas</string>
+    <string name="tab_activate_script">Ativar (1º Plano)</string>
+    <string name="tab_deactivate_script">Reverter (Minimizar)</string>
+    <string name="btn_browse_legacy">Explorar Pastas</string>
+    <string name="btn_save_script">Salvar edição</string>
+    <string name="btn_reset_script">Restaurar original</string>
+    <string name="legacy_picker_title">Seletor de Arquivo (Legado)</string>
+    <string name="legacy_picker_up">Voltar pasta (..)</string>
+    <string name="legacy_picker_empty">Pasta vazia ou sem permissão de leitura. Conceda acesso ao armazenamento ou teste Root.</string>
+    <string name="legacy_picker_manual_hint">Ou digite o caminho completo do .sh</string>
+    <string name="legacy_picker_confirm_path">Usar caminho</string>
+    <string name="section_script_options">Opções de Execução e Módulos</string>
+    <string name="opt_firewall_uid_title">Firewall por UID (iptables/ip6tables)</string>
+    <string name="opt_firewall_uid_desc">Bloqueia apps 10000-99999 e libera apenas o app/jogo ativo + auxiliares</string>
+    <string name="opt_qos_dscp_title">QoS DSCP &amp; Escalonador (prio 4 bandas / fq_codel)</string>
+    <string name="opt_qos_dscp_desc">Prioriza VPN (1:1), UDP/TCP do jogo e DNS na interface física e túnel</string>
+    <string name="opt_sysctl_title">Sysctl Agressivo (BBR, Low Latency &amp; Buffers 8 MB)</string>
+    <string name="opt_sysctl_desc">Aplica tuning TCP/UDP/BBR/swappiness e restaura valores originais ao desativar</string>
+    <string name="opt_wifi_perf_title">Wi-Fi, CPU/GPU Performance, Térmico &amp; Threads -20</string>
+    <string name="opt_wifi_perf_desc">Desativa scan Wi-Fi/BLE, trava CPU/GPU Adreno, thermalservice e renice -20 por thread</string>
+    <string name="opt_screen_4_3_title">Tela 4:3 Personalizada (wm size / density)</string>
+    <string name="opt_screen_4_3_desc">Opcional: controla wm size/density no script interno e nos .sh importados (sem alterar o arquivo)</string>
+    <string name="opt_extra_uids_title">UIDs Fixos Extras (opcional)</string>
+    <string name="opt_extra_uids_desc">UIDs extras separados por espaço (ex: GG Mouse 10606)</string>
+    <string name="opt_vpn_uid_title">UID da Sua VPN (fila prioritária 1:1)</string>
+    <string name="opt_vpn_uid_desc">Mantém sua VPN fora da alteração DSCP e na fila 1:1 (ex: 10565)</string>
+    <string name="rule_minimize_delay_title">Tolerância ao Minimizar</string>
+    <string name="rule_minimize_delay_desc">Espera antes de rodar reversão (evita disparo ao abrir barra de notificações)</string>
+    <string name="rule_screen_off_title">Reverter com Tela Bloqueada</string>
+    <string name="rule_screen_off_desc">Executa o script de desativação quando a tela desligar</string>
+    <string name="opt_exec_mode_title">Executar com Root (su)</string>
+    <string name="opt_exec_mode_desc">Executa os scripts via su (necessário para iptables/tc/sysctl/wm)</string>
+
+    <!-- Logs Screen -->
+    <string name="logs_title">Console Real (stdout/stderr)</string>
+    <string name="btn_clear_logs">Limpar</string>
+    <string name="logs_empty">Nenhuma saída registrada ainda. Execute um script ou abra um app/jogo selecionado.</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_name">Autoexecução NetShield</string>
+    <string name="notif_channel_desc">Monitor de primeiro plano para autoexecução e reversão de scripts</string>
+    <string name="notif_monitoring_title">NetShield • Monitorando 1º Plano</string>
+    <string name="notif_monitoring_text">Aguardando app ou jogo selecionado...</string>
+    <string name="notif_active_title">NetShield • Script Ativado</string>
+    <string name="notif_active_text">Ativo para %1$s</string>
+
+    <!-- About Screen -->
+    <string name="about_title">Sobre o App</string>
+    <string name="about_action_desc">Abrir informações sobre o aplicativo</string>
+    <string name="about_back_desc">Voltar</string>
+    <string name="about_dev_label">Desenvolvedor</string>
+    <string name="about_dev_name">AzeitaoDEV</string>
+    <string name="about_version_label">Versão</string>
+    <string name="about_summary">Automatizador real de scripts shell (.sh) para jogos e aplicativos Android, projetado para aplicar regras de firewall, QoS e otimização de conexão quando o jogo está em primeiro plano e reverter automaticamente ao minimizar — sem criar VPN.</string>
+    <string name="about_features_heading">Funcionalidades do Projeto</string>
+</resources>

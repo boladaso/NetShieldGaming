@@ -1,0 +1,118 @@
+su -c 'sh -s' << 'EOF'
+get_uid() {
+  PKG="$1"
+  U=$(awk -v p="$PKG" '$1==p {print $2; exit}' /data/system/packages.list 2>/dev/null)
+  [ -z "$U" ] && U=$(dumpsys package "$PKG" 2>/dev/null | awk -F= '/userId=|appId=/{split($2,a," "); print a[1]; exit}' | tr -d '\r')
+  echo "$U"
+}
+
+IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+[ -z "$IFACE" ] && IFACE="wlan0"
+
+PHYS_IFACE="$IFACE"
+case "$IFACE" in
+  tun*|wg*|ppp*|dummy*)
+    PHYS_IFACE=$(ip route show table all 2>/dev/null | awk '/^default /{for(i=1;i<=NF;i++) if($i=="dev" && $(i+1) !~ /^(tun|wg|ppp|lo|dummy)/){print $(i+1); exit}}')
+    [ -z "$PHYS_IFACE" ] && PHYS_IFACE="wlan0"
+    ;;
+esac
+
+# UIDs para limpeza de whitelist e prioridades
+UID_COD="10595"
+UID_GGM="10606"
+UID_VPN="10565"
+UID_SPD=$(get_uid "org.zwanoo.android.speedtest")
+UID_TMX=$(get_uid "com.termux")
+UID_GMS=$(get_uid "com.google.android.gms")
+UID_GSF=$(get_uid "com.google.android.gsf")
+
+# 1. Remove Firewall (CODM_FW) e QoS (CODM_QOS) em IPv4 e IPv6
+for IPT in iptables ip6tables; do
+  while $IPT -t mangle -D OUTPUT -j CODM_QOS 2>/dev/null; do :; done
+  $IPT -t mangle -F CODM_QOS 2>/dev/null
+  $IPT -t mangle -X CODM_QOS 2>/dev/null
+
+  while $IPT -D OUTPUT -j CODM_FW 2>/dev/null; do :; done
+  $IPT -F CODM_FW 2>/dev/null
+  $IPT -X CODM_FW 2>/dev/null
+done
+
+# 2. Restaura escalonador (qdisc) padrao do kernel na interface fisica
+tc qdisc del dev "$PHYS_IFACE" root 2>/dev/null
+
+# 3. Restaura sysctl de rede e os buffers rmem_max/wmem_max originais
+for PARAM in \
+  "net.ipv4.tcp_fastopen=1" \
+  "net.ipv4.tcp_timestamps=1" \
+  "net.ipv4.tcp_sack=1" \
+  "net.ipv4.tcp_tw_reuse=2" \
+  "net.ipv4.tcp_ecn=2" \
+  "net.core.default_qdisc=pfifo_fast" \
+  "net.ipv4.tcp_congestion_control=cubic" \
+  "net.core.netdev_max_backlog=1000" \
+  "net.core.rmem_default=212992" \
+  "net.core.wmem_default=212992"
+do
+  sysctl -w "$PARAM" >/dev/null 2>&1
+done
+
+BAK_FILE="/data/local/tmp/.codm_buf_orig"
+if [ -f "$BAK_FILE" ]; then
+  read -r ORIG_RMEM ORIG_WMEM < "$BAK_FILE"
+  [ -n "$ORIG_RMEM" ] && sysctl -w "net.core.rmem_max=$ORIG_RMEM" >/dev/null 2>&1
+  [ -n "$ORIG_WMEM" ] && sysctl -w "net.core.wmem_max=$ORIG_WMEM" >/dev/null 2>&1
+  rm -f "$BAK_FILE"
+else
+  sysctl -w "net.core.rmem_max=2097152" >/dev/null 2>&1
+  sysctl -w "net.core.wmem_max=2097152" >/dev/null 2>&1
+fi
+
+# 4. Restaura Netpolicy, Wi-Fi, Scan, PSM e Game Mode
+cmd netpolicy set restrict-background false 2>/dev/null
+for U in "$UID_COD" "$UID_GGM" "$UID_VPN" "$UID_SPD" "$UID_TMX" "$UID_GMS" "$UID_GSF"; do
+  [ -n "$U" ] && cmd netpolicy remove restrict-background-whitelist "$U" 2>/dev/null
+done
+
+settings put global wifi_scan_always_enabled 1 2>/dev/null
+settings put global ble_scan_always_enabled 1 2>/dev/null
+cmd wifi force-low-latency-mode disabled 2>/dev/null
+cmd wifi force-hi-perf-mode disabled 2>/dev/null
+
+PSM_STATUS="sem_iw"
+if command -v iw >/dev/null 2>&1; then
+  iw dev "$PHYS_IFACE" set power_save on 2>/dev/null
+  PSM_STATUS=$(iw dev "$PHYS_IFACE" get power_save 2>/dev/null | awk '{print $NF}')
+  [ -z "$PSM_STATUS" ] && PSM_STATUS="nao_suportado"
+fi
+
+cmd power set-fixed-performance-mode-enabled false 2>/dev/null
+cmd game mode standard com.activision.callofduty.shooter 2>/dev/null
+
+# Restaura prioridade normal de CPU (nice 0) e IO (best-effort 4)
+for PID in $(ps -A -o UID,PID 2>/dev/null | awk -v c="$UID_COD" -v g="$UID_GGM" -v v="$UID_VPN" '$1==c || $1==g || $1==v {print $2}'); do
+  renice -n 0 "$PID" >/dev/null 2>&1
+  ionice -c 2 -n 4 -p "$PID" >/dev/null 2>&1
+done
+
+# 5. Restaura tela e DPI originais
+wm size reset
+wm density reset
+
+# 6. Auditoria da desativacao
+FW_STATUS="REMOVIDO"
+(iptables -L CODM_FW >/dev/null 2>&1 || ip6tables -L CODM_FW >/dev/null 2>&1) && FW_STATUS="AINDA_ATIVO"
+
+QOS_STATUS="REMOVIDO"
+(iptables -t mangle -L CODM_QOS >/dev/null 2>&1 || ip6tables -t mangle -L CODM_QOS >/dev/null 2>&1) && QOS_STATUS="AINDA_ATIVO"
+
+CC_ATUAL=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)
+RMEM_ATUAL=$(cat /proc/sys/net/core/rmem_max 2>/dev/null)
+WMEM_ATUAL=$(cat /proc/sys/net/core/wmem_max 2>/dev/null)
+QDISC_ATUAL=$(tc qdisc show dev "$PHYS_IFACE" 2>/dev/null | awk 'NR==1 {print $2}')
+
+echo "=== DESATIVADO ==="
+echo "Interface Fisica: $PHYS_IFACE | Qdisc: $QDISC_ATUAL | TCP: $CC_ATUAL"
+echo "Buffers Max | rmem_max: $RMEM_ATUAL | wmem_max: $WMEM_ATUAL"
+echo "Firewall (CODM_FW): $FW_STATUS | QoS (CODM_QOS): $QOS_STATUS | Wi-Fi PSM: $PSM_STATUS"
+echo "Tela: $(wm size 2>/dev/null | tr '\n' ' ')| $(wm density 2>/dev/null | tr '\n' ' ')"
+EOF

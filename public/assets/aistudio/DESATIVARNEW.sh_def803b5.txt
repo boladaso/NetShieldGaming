@@ -1,0 +1,131 @@
+su -c 'sh -s' << 'EOF'
+IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+[ -z "$IFACE" ] && IFACE="wlan0"
+
+PHYS_IFACE="$IFACE"
+case "$IFACE" in
+  tun*|wg*|ppp*|dummy*)
+    PHYS_IFACE=$(ip route show table all 2>/dev/null | awk '/^default /{for(i=1;i<=NF;i++) if($i=="dev" && $(i+1) !~ /^(tun|wg|ppp|lo|dummy)/){print $(i+1); exit}}')
+    [ -z "$PHYS_IFACE" ] && PHYS_IFACE="wlan0"
+    ;;
+esac
+
+UID_COD="10595"
+UID_GGM="10606"
+UID_VPN="10565"
+
+# 1. Restaura buffers originais e sysctl padrao
+BAK_FILE="/data/local/tmp/.codm_buf_orig"
+if [ -f "$BAK_FILE" ]; then
+  read -r ORIG_RMEM ORIG_WMEM < "$BAK_FILE"
+  [ -n "$ORIG_RMEM" ] && sysctl -w "net.core.rmem_max=$ORIG_RMEM" >/dev/null 2>&1
+  [ -n "$ORIG_WMEM" ] && sysctl -w "net.core.wmem_max=$ORIG_WMEM" >/dev/null 2>&1
+  rm -f "$BAK_FILE"
+else
+  sysctl -w "net.core.rmem_max=2097152" >/dev/null 2>&1
+  sysctl -w "net.core.wmem_max=2097152" >/dev/null 2>&1
+fi
+
+for PARAM in \
+  "net.ipv4.tcp_low_latency=0" \
+  "net.ipv4.tcp_autocorking=1" \
+  "net.ipv4.tcp_slow_start_after_idle=1" \
+  "net.ipv4.tcp_notsent_lowat=4294967295" \
+  "net.ipv4.udp_rmem_min=4096" \
+  "net.ipv4.udp_wmem_min=4096" \
+  "net.ipv4.tcp_ecn=2" \
+  "net.ipv4.tcp_congestion_control=cubic" \
+  "net.core.netdev_max_backlog=1000" \
+  "net.core.netdev_budget=300" \
+  "net.core.rmem_default=212992" \
+  "net.core.wmem_default=212992" \
+  "vm.swappiness=60"
+do
+  sysctl -w "$PARAM" >/dev/null 2>&1
+done
+
+echo "4096 131072 6291456" > /proc/sys/net/ipv4/tcp_rmem 2>/dev/null
+echo "4096 16384 4194304" > /proc/sys/net/ipv4/tcp_wmem 2>/dev/null
+
+# 2. Remove escalonadores (qdisc) da interface fisica e do tunel
+tc qdisc del dev "$PHYS_IFACE" root 2>/dev/null
+[ "$IFACE" != "$PHYS_IFACE" ] && tc qdisc del dev "$IFACE" root 2>/dev/null
+
+# 3. Remove regras de QoS e Firewall
+for IPT in iptables ip6tables; do
+  while $IPT -t mangle -D OUTPUT -j CODM_QOS 2>/dev/null; do :; done
+  $IPT -t mangle -F CODM_QOS 2>/dev/null
+  $IPT -t mangle -X CODM_QOS 2>/dev/null
+
+  while $IPT -D OUTPUT -j CODM_FW 2>/dev/null; do :; done
+  $IPT -F CODM_FW 2>/dev/null
+  $IPT -X CODM_FW 2>/dev/null
+done
+
+# 4. Restaura Wi-Fi, Energia, Termico e Modo Jogo
+settings put global wifi_scan_always_enabled 1 2>/dev/null
+settings put global ble_scan_always_enabled 1 2>/dev/null
+cmd wifi force-low-latency-mode disabled 2>/dev/null
+
+PSM_STATUS="sem_iw"
+if command -v iw >/dev/null 2>&1; then
+  iw dev "$PHYS_IFACE" set power_save on 2>/dev/null
+  PSM_STATUS=$(iw dev "$PHYS_IFACE" get power_save 2>/dev/null | awk '{print $NF}')
+  [ -z "$PSM_STATUS" ] && PSM_STATUS="nao_suportado"
+fi
+
+cmd power set-fixed-performance-mode-enabled false 2>/dev/null
+cmd thermalservice reset 2>/dev/null
+cmd game mode standard com.activision.callofduty.shooter 2>/dev/null
+
+# Restaura governor dinamico da CPU (walt/schedutil/interactive/ondemand)
+for CPU in /sys/devices/system/cpu/cpu[0-9]*; do
+  AVAIL=$(cat "$CPU/cpufreq/scaling_available_governors" 2>/dev/null)
+  for G in walt schedutil interactive ondemand; do
+    case " $AVAIL " in
+      *" $G "*)
+        echo "$G" > "$CPU/cpufreq/scaling_governor" 2>/dev/null
+        break
+        ;;
+    esac
+  done
+done
+
+# Restaura GPU Adreno para escala dinamica padrao
+GPU_GOV="padrao"
+if [ -d /sys/class/kgsl/kgsl-3d0 ]; then
+  echo "msm-adreno-tz" > /sys/class/kgsl/kgsl-3d0/devfreq/governor 2>/dev/null
+  echo 0 > /sys/class/kgsl/kgsl-3d0/force_clk_on 2>/dev/null
+  echo 0 > /sys/class/kgsl/kgsl-3d0/force_bus_on 2>/dev/null
+  echo 0 > /sys/class/kgsl/kgsl-3d0/force_rail_on 2>/dev/null
+  echo 0 > /sys/class/kgsl/kgsl-3d0/min_pwrlevel 2>/dev/null
+  NUM_LVL=$(cat /sys/class/kgsl/kgsl-3d0/num_pwrlevels 2>/dev/null)
+  [ -n "$NUM_LVL" ] && [ "$NUM_LVL" -gt 0 ] 2>/dev/null && echo $((NUM_LVL - 1)) > /sys/class/kgsl/kgsl-3d0/max_pwrlevel 2>/dev/null
+  GPU_GOV=$(cat /sys/class/kgsl/kgsl-3d0/devfreq/governor 2>/dev/null)
+fi
+
+# Restaura prioridade padrao das threads
+for PID in $(ps -A -o UID,PID 2>/dev/null | awk -v c="$UID_COD" -v g="$UID_GGM" -v v="$UID_VPN" '$1==c || $1==g || $1==v {print $2}'); do
+  ionice -c 2 -n 4 -p "$PID" >/dev/null 2>&1
+  for TID in /proc/"$PID"/task/*; do
+    TID="${TID##*/}"
+    renice -n 0 "$TID" >/dev/null 2>&1
+  done
+done
+
+# 5. Restaura tela e DPI de fabrica
+wm size reset
+wm density reset
+
+# 6. Auditoria de reversao
+CC_ATUAL=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)
+CPU_GOV=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)
+RMEM_ATUAL=$(cat /proc/sys/net/core/rmem_max 2>/dev/null)
+WMEM_ATUAL=$(cat /proc/sys/net/core/wmem_max 2>/dev/null)
+
+echo "=== REVERTIDO ==="
+echo "Interface: $IFACE (Fisica: $PHYS_IFACE) | TCP: $CC_ATUAL | Wi-Fi PSM: $PSM_STATUS"
+echo "CPU Gov: $CPU_GOV | GPU Gov: $GPU_GOV"
+echo "Buffers Max | rmem_max: $RMEM_ATUAL | wmem_max: $WMEM_ATUAL"
+echo "Firewall/QoS: removidos | Termico: padrao | Tela: resetada"
+EOF

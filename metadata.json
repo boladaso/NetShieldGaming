@@ -1,0 +1,6 @@
+{
+  "name": "NetShield Gaming",
+  "description": "Automatizador real de scripts de firewall, QoS e conexão em primeiro plano para COD Mobile, PUBG Mobile e jogos selecionados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

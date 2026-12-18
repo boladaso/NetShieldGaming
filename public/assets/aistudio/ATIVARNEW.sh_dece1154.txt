@@ -1,0 +1,229 @@
+su -c 'sh -s' << 'EOF'
+get_uid() {
+  PKG="$1"
+  U=$(awk -v p="$PKG" '$1==p {print $2; exit}' /data/system/packages.list 2>/dev/null)
+  [ -z "$U" ] && U=$(dumpsys package "$PKG" 2>/dev/null | awk -F= '/userId=|appId=/{split($2,a," "); print a[1]; exit}' | tr -d '\r')
+  echo "$U"
+}
+
+IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+[ -z "$IFACE" ] && IFACE="wlan0"
+
+PHYS_IFACE="$IFACE"
+case "$IFACE" in
+  tun*|wg*|ppp*|dummy*)
+    PHYS_IFACE=$(ip route show table all 2>/dev/null | awk '/^default /{for(i=1;i<=NF;i++) if($i=="dev" && $(i+1) !~ /^(tun|wg|ppp|lo|dummy)/){print $(i+1); exit}}')
+    [ -z "$PHYS_IFACE" ] && PHYS_IFACE="wlan0"
+    ;;
+esac
+
+# UIDs fixos
+UID_COD="10595"
+UID_GGM="10606"
+UID_VPN="10565"
+
+# UIDs auxiliares
+UID_SPD=$(get_uid "org.zwanoo.android.speedtest")
+UID_TMX=$(get_uid "com.termux")
+UID_GMS=$(get_uid "com.google.android.gms")
+UID_GSF=$(get_uid "com.google.android.gsf")
+UID_GPG=$(get_uid "com.google.android.play.games")
+UID_WBV=$(get_uid "com.google.android.webview")
+UID_CAP=$(get_uid "com.google.android.captiveportallogin")
+[ -z "$UID_CAP" ] && UID_CAP=$(get_uid "com.android.captiveportallogin")
+
+BAK_FILE="/data/local/tmp/.codm_buf_orig"
+if [ ! -f "$BAK_FILE" ]; then
+  ORIG_RMEM=$(cat /proc/sys/net/core/rmem_max 2>/dev/null)
+  ORIG_WMEM=$(cat /proc/sys/net/core/wmem_max 2>/dev/null)
+  [ -n "$ORIG_RMEM" ] && [ -n "$ORIG_WMEM" ] && printf '%s %s\n' "$ORIG_RMEM" "$ORIG_WMEM" > "$BAK_FILE"
+fi
+
+# 1. Sysctl agressivo de rede e memoria (SEM busy_read e busy_poll)
+for PARAM in \
+  "net.ipv4.tcp_fastopen=1" \
+  "net.ipv4.tcp_timestamps=1" \
+  "net.ipv4.tcp_sack=1" \
+  "net.ipv4.tcp_tw_reuse=1" \
+  "net.ipv4.tcp_ecn=0" \
+  "net.ipv4.tcp_low_latency=1" \
+  "net.ipv4.tcp_autocorking=0" \
+  "net.ipv4.tcp_slow_start_after_idle=0" \
+  "net.ipv4.tcp_notsent_lowat=16384" \
+  "net.ipv4.udp_rmem_min=16384" \
+  "net.ipv4.udp_wmem_min=16384" \
+  "net.core.default_qdisc=fq_codel" \
+  "net.ipv4.tcp_congestion_control=bbr" \
+  "net.core.netdev_max_backlog=4096" \
+  "net.core.netdev_budget=600" \
+  "net.core.rmem_default=262144" \
+  "net.core.wmem_default=262144" \
+  "net.core.rmem_max=8388608" \
+  "net.core.wmem_max=8388608" \
+  "vm.swappiness=10"
+do
+  sysctl -w "$PARAM" >/dev/null 2>&1
+done
+
+echo "4096 262144 8388608" > /proc/sys/net/ipv4/tcp_rmem 2>/dev/null
+echo "4096 262144 8388608" > /proc/sys/net/ipv4/tcp_wmem 2>/dev/null
+
+# 2. Escalonador estrito (prio 4 bandas primeiro para garantir prioridade real da VPN)
+QDISC_MODE="padrao_kernel"
+USE_CLASSIFY="0"
+tc qdisc del dev "$PHYS_IFACE" root 2>/dev/null
+
+if tc qdisc replace dev "$PHYS_IFACE" root handle 1: prio bands 4 priomap 2 2 2 2 2 2 0 0 2 2 2 2 2 2 2 2 2>/dev/null; then
+  for B in 1 2 3 4; do
+    tc qdisc replace dev "$PHYS_IFACE" parent 1:$B fq_codel 2>/dev/null
+  done
+  QDISC_MODE="prio_4bandas_fq_codel"
+  USE_CLASSIFY="1"
+elif tc qdisc replace dev "$PHYS_IFACE" root cake diffserv4 2>/dev/null; then
+  QDISC_MODE="cake_diffserv4"
+elif tc qdisc replace dev "$PHYS_IFACE" root fq_codel 2>/dev/null; then
+  QDISC_MODE="fq_codel_wmm"
+fi
+
+if [ "$IFACE" != "$PHYS_IFACE" ]; then
+  tc qdisc replace dev "$IFACE" root fq_codel 2>/dev/null
+fi
+
+# 3. Classes de Servico + Firewall por UID
+FW_ACT="DROP"
+for IPT in iptables ip6tables; do
+  $IPT -t mangle -N CODM_QOS 2>/dev/null
+  $IPT -t mangle -F CODM_QOS
+  while $IPT -t mangle -D OUTPUT -j CODM_QOS 2>/dev/null; do :; done
+
+  $IPT -t mangle -A CODM_QOS -o lo -j RETURN
+
+  # VPN: fila local 1:1 (prioridade maxima sem alterar DSCP)
+  [ "$USE_CLASSIFY" = "1" ] && $IPT -t mangle -A CODM_QOS -o "$PHYS_IFACE" -m owner --uid-owner "$UID_VPN" -j CLASSIFY --set-class 1:1 2>/dev/null
+  $IPT -t mangle -A CODM_QOS -m owner --uid-owner "$UID_VPN" -j RETURN
+
+  # Classe 1 (Voice / AC_VO): CODM UDP
+  $IPT -t mangle -A CODM_QOS -p udp -m owner --uid-owner "$UID_COD" -j DSCP --set-dscp-class EF 2>/dev/null
+  [ "$USE_CLASSIFY" = "1" ] && $IPT -t mangle -A CODM_QOS -o "$PHYS_IFACE" -p udp -m owner --uid-owner "$UID_COD" -j CLASSIFY --set-class 1:1 2>/dev/null
+  $IPT -t mangle -A CODM_QOS -p udp -m owner --uid-owner "$UID_COD" -j RETURN
+
+  # Classe 2 (Video / AC_VI): CODM TCP, DNS e DoT/DoQ
+  $IPT -t mangle -A CODM_QOS -p tcp -m owner --uid-owner "$UID_COD" -j DSCP --set-dscp-class AF41 2>/dev/null
+  [ "$USE_CLASSIFY" = "1" ] && $IPT -t mangle -A CODM_QOS -o "$PHYS_IFACE" -p tcp -m owner --uid-owner "$UID_COD" -j CLASSIFY --set-class 1:2 2>/dev/null
+  $IPT -t mangle -A CODM_QOS -p tcp -m owner --uid-owner "$UID_COD" -j RETURN
+
+  for P in udp tcp; do
+    for PORT in 53 853; do
+      $IPT -t mangle -A CODM_QOS -p $P --dport $PORT -j DSCP --set-dscp-class AF41 2>/dev/null
+      [ "$USE_CLASSIFY" = "1" ] && $IPT -t mangle -A CODM_QOS -o "$PHYS_IFACE" -p $P --dport $PORT -j CLASSIFY --set-class 1:2 2>/dev/null
+      $IPT -t mangle -A CODM_QOS -p $P --dport $PORT -j RETURN
+    done
+  done
+
+  # Classe 4 (Bulk): Daemons de sistema
+  $IPT -t mangle -A CODM_QOS -m owner --uid-owner 0-9999 -j DSCP --set-dscp-class CS1 2>/dev/null
+  [ "$USE_CLASSIFY" = "1" ] && $IPT -t mangle -A CODM_QOS -o "$PHYS_IFACE" -m owner --uid-owner 0-9999 -j CLASSIFY --set-class 1:4 2>/dev/null
+  $IPT -t mangle -A CODM_QOS -m owner --uid-owner 0-9999 -j RETURN
+
+  # Classe 3 (Best Effort): Demais apps liberados
+  [ "$USE_CLASSIFY" = "1" ] && $IPT -t mangle -A CODM_QOS -o "$PHYS_IFACE" -j CLASSIFY --set-class 1:3 2>/dev/null
+
+  $IPT -t mangle -I OUTPUT 1 -j CODM_QOS
+
+  # Firewall por UID
+  $IPT -N CODM_FW 2>/dev/null
+  $IPT -F CODM_FW
+  while $IPT -D OUTPUT -j CODM_FW 2>/dev/null; do :; done
+
+  $IPT -A CODM_FW -o lo -j RETURN
+  for P in udp tcp; do
+    for PORT in 53 853; do
+      $IPT -A CODM_FW -p $P --dport $PORT -j RETURN
+    done
+  done
+  $IPT -A CODM_FW -m owner --uid-owner 0-9999 -j RETURN
+
+  for U in "$UID_COD" "$UID_GGM" "$UID_VPN" "$UID_SPD" "$UID_TMX" "$UID_GMS" "$UID_GSF" "$UID_GPG" "$UID_WBV" "$UID_CAP"; do
+    [ -n "$U" ] && $IPT -A CODM_FW -m owner --uid-owner "$U" -j RETURN
+  done
+
+  if $IPT -A CODM_FW -o "$PHYS_IFACE" -m owner --uid-owner 10000-99999 -j REJECT 2>/dev/null; then
+    ACT="REJECT"
+  else
+    ACT="DROP"
+    $IPT -A CODM_FW -o "$PHYS_IFACE" -m owner --uid-owner 10000-99999 -j DROP
+  fi
+  [ "$IPT" = "iptables" ] && FW_ACT="$ACT"
+  $IPT -A CODM_FW -o tun+ -m owner --uid-owner 10000-99999 -j "$ACT" 2>/dev/null
+  $IPT -A CODM_FW -o wg+ -m owner --uid-owner 10000-99999 -j "$ACT" 2>/dev/null
+  $IPT -I OUTPUT 1 -j CODM_FW
+done
+
+# 4. Wi-Fi de baixa latencia + CPU/GPU/Termico agressivos
+cmd netpolicy set restrict-background false 2>/dev/null
+for U in "$UID_COD" "$UID_GGM" "$UID_VPN" "$UID_SPD" "$UID_GMS"; do
+  [ -n "$U" ] && cmd netpolicy add restrict-background-whitelist "$U" 2>/dev/null
+done
+
+settings put global wifi_scan_always_enabled 0 2>/dev/null
+settings put global ble_scan_always_enabled 0 2>/dev/null
+cmd wifi force-hi-perf-mode disabled 2>/dev/null
+cmd wifi force-low-latency-mode enabled 2>/dev/null
+
+PSM_STATUS="sem_iw"
+if command -v iw >/dev/null 2>&1; then
+  iw dev "$PHYS_IFACE" set power_save off 2>/dev/null
+  PSM_STATUS=$(iw dev "$PHYS_IFACE" get power_save 2>/dev/null | awk '{print $NF}')
+  [ -z "$PSM_STATUS" ] && PSM_STATUS="nao_suportado"
+fi
+
+cmd power set-fixed-performance-mode-enabled true 2>/dev/null
+cmd thermalservice override-status 0 2>/dev/null
+cmd game mode performance com.activision.callofduty.shooter 2>/dev/null
+
+# Trava todos os nucleos de CPU em performance
+for CPU in /sys/devices/system/cpu/cpu[0-9]*; do
+  echo "performance" > "$CPU/cpufreq/scaling_governor" 2>/dev/null
+done
+
+# Trava GPU Adreno (Snapdragon) no clock maximo
+GPU_GOV="padrao"
+if [ -d /sys/class/kgsl/kgsl-3d0 ]; then
+  echo "performance" > /sys/class/kgsl/kgsl-3d0/devfreq/governor 2>/dev/null
+  echo 1 > /sys/class/kgsl/kgsl-3d0/force_clk_on 2>/dev/null
+  echo 1 > /sys/class/kgsl/kgsl-3d0/force_bus_on 2>/dev/null
+  echo 1 > /sys/class/kgsl/kgsl-3d0/force_rail_on 2>/dev/null
+  echo 0 > /sys/class/kgsl/kgsl-3d0/min_pwrlevel 2>/dev/null
+  echo 0 > /sys/class/kgsl/kgsl-3d0/max_pwrlevel 2>/dev/null
+  GPU_GOV=$(cat /sys/class/kgsl/kgsl-3d0/devfreq/governor 2>/dev/null)
+fi
+
+# Prioridade maxima (-20) em TODAS as threads do jogo, GG Mouse e VPN
+for PID in $(ps -A -o UID,PID 2>/dev/null | awk -v c="$UID_COD" -v g="$UID_GGM" -v v="$UID_VPN" '$1==c || $1==g || $1==v {print $2}'); do
+  ionice -c 1 -n 0 -p "$PID" >/dev/null 2>&1
+  for TID in /proc/"$PID"/task/*; do
+    TID="${TID##*/}"
+    renice -n -20 "$TID" >/dev/null 2>&1
+  done
+done
+
+# 5. Tela 4:3 em qualidade maxima (2880x2160 na horizontal)
+wm size 2160x2880
+wm density 560
+
+# 6. Auditoria real
+CC_ATUAL=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)
+CPU_GOV=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)
+RMEM_ATUAL=$(cat /proc/sys/net/core/rmem_max 2>/dev/null)
+WMEM_ATUAL=$(cat /proc/sys/net/core/wmem_max 2>/dev/null)
+DSCP_OK="NAO"
+iptables -t mangle -S CODM_QOS 2>/dev/null | grep -q "DSCP" && DSCP_OK="SIM"
+
+echo "=== ATIVADO (MODO AGRESSIVO) ==="
+echo "Interface: $IFACE (Fisica: $PHYS_IFACE) | Qdisc: $QDISC_MODE | TCP: $CC_ATUAL"
+echo "CPU Gov: $CPU_GOV | GPU Gov: $GPU_GOV | Wi-Fi PSM: $PSM_STATUS"
+echo "Buffers Max | rmem_max: $RMEM_ATUAL | wmem_max: $WMEM_ATUAL"
+echo "DSCP aceito: $DSCP_OK | Firewall: $FW_ACT"
+echo "UIDs | CODM: $UID_COD | GG Mouse: $UID_GGM | VPN: $UID_VPN | GMS: $UID_GMS"
+echo "Tela | 4:3 Alta (2160x2880 / DPI 560)"
+EOF
